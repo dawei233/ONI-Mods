@@ -979,26 +979,60 @@ namespace StorageNetwork.Services
             Tag tag = matchTags.TransferTag;
             float remaining = mass;
             float moved = 0f;
-            Storage target = preferColdStorageForFood && StorageItemUtility.IsFoodOrCookingIngredient(item)
-                ? StorageTargetSelector.FindFoodOutputTarget(item, matchTags, excludedStorages, specificTarget, snapshot, sourceWorldId, source)
-                : StorageTargetSelector.FindOutputTarget(item, matchTags, excludedStorages, specificTarget, snapshot, sourceWorldId, source);
+            Storage target = SelectOutputTarget(
+                item, matchTags, excludedStorages, specificTarget, snapshot, sourceWorldId, source, preferColdStorageForFood);
             if (target == null)
             {
                 return StorageTransferResult.Blocked(StorageItemUtility.GetItemDisplayName(item, tag));
             }
 
+            List<Storage> attemptedTargets = null;
             while (target != null && remaining > PICKUPABLETUNING.MINIMUM_PICKABLE_AMOUNT)
             {
-                float transferAmount = Mathf.Min(remaining, Mathf.Max(0f, target.RemainingCapacity()));
+                float capacity = Mathf.Max(0f, target.RemainingCapacity());
+                if (capacity <= PICKUPABLETUNING.MINIMUM_PICKABLE_AMOUNT)
+                {
+                    // The content index can lag behind native storage (manual deliveries,
+                    // freshly completed servers, stale records). Refresh it and try the
+                    // next-best server instead of giving up on this item.
+                    StorageNetworkContentIndexService.Invalidate(target);
+                    if (!ExcludeAttemptedTarget(excludedStorages, ref attemptedTargets, target))
+                    {
+                        break;
+                    }
+
+                    target = SelectOutputTarget(
+                        item, matchTags, excludedStorages, specificTarget, snapshot, sourceWorldId, source, preferColdStorageForFood);
+                    continue;
+                }
+
+                float transferAmount = Mathf.Min(remaining, capacity);
                 if (transferAmount <= PICKUPABLETUNING.MINIMUM_PICKABLE_AMOUNT)
                 {
-                    break;
+                    if (!ExcludeAttemptedTarget(excludedStorages, ref attemptedTargets, target))
+                    {
+                        break;
+                    }
+
+                    target = SelectOutputTarget(
+                        item, matchTags, excludedStorages, specificTarget, snapshot, sourceWorldId, source, preferColdStorageForFood);
+                    continue;
                 }
 
                 float transferred = TransferStoredObject(source, target, item, transferAmount);
                 if (transferred <= PICKUPABLETUNING.MINIMUM_PICKABLE_AMOUNT)
                 {
-                    break;
+                    // Store refused this item; skip this target for the rest of this
+                    // stack instead of retrying the same one forever.
+                    StorageNetworkContentIndexService.Invalidate(target);
+                    if (!ExcludeAttemptedTarget(excludedStorages, ref attemptedTargets, target))
+                    {
+                        break;
+                    }
+
+                    target = SelectOutputTarget(
+                        item, matchTags, excludedStorages, specificTarget, snapshot, sourceWorldId, source, preferColdStorageForFood);
+                    continue;
                 }
 
                 moved += transferred;
@@ -1007,11 +1041,80 @@ namespace StorageNetwork.Services
                 {
                     break;
                 }
+
+                // The client still holds a remainder: this server is full (or could
+                // not absorb the rest of the stack). Continue with the next ranked
+                // server so newly built empty servers are found once preferred ones
+                // fill up, instead of reporting "no matching storage / no capacity"
+                // while other servers still have room.
+                if (!ExcludeAttemptedTarget(excludedStorages, ref attemptedTargets, target))
+                {
+                    break;
+                }
+
+                target = SelectOutputTarget(
+                    item, matchTags, excludedStorages, specificTarget, snapshot, sourceWorldId, source, preferColdStorageForFood);
             }
 
+            RestoreAttemptedTargets(excludedStorages, attemptedTargets);
             return remaining > PICKUPABLETUNING.MINIMUM_PICKABLE_AMOUNT
                 ? new StorageTransferResult(moved, StorageItemUtility.GetItemDisplayName(item, tag))
                 : new StorageTransferResult(moved, null);
+        }
+
+        private static Storage SelectOutputTarget(
+            GameObject item,
+            StorageItemUtility.StorageMatchTags matchTags,
+            HashSet<Storage> excludedStorages,
+            Storage specificTarget,
+            StorageSceneSnapshot snapshot,
+            int sourceWorldId,
+            Storage sourceStorage,
+            bool preferColdStorageForFood)
+        {
+            return preferColdStorageForFood && StorageItemUtility.IsFoodOrCookingIngredient(item)
+                ? StorageTargetSelector.FindFoodOutputTarget(item, matchTags, excludedStorages, specificTarget, snapshot, sourceWorldId, sourceStorage)
+                : StorageTargetSelector.FindOutputTarget(item, matchTags, excludedStorages, specificTarget, snapshot, sourceWorldId, sourceStorage);
+        }
+
+        private static bool ExcludeAttemptedTarget(
+            HashSet<Storage> excludedStorages,
+            ref List<Storage> attemptedTargets,
+            Storage target)
+        {
+            if (excludedStorages == null || target == null)
+            {
+                return false;
+            }
+
+            if (attemptedTargets == null)
+            {
+                attemptedTargets = new List<Storage>(4);
+            }
+
+            if (excludedStorages.Add(target))
+            {
+                attemptedTargets.Add(target);
+            }
+
+            return true;
+        }
+
+        private static void RestoreAttemptedTargets(
+            HashSet<Storage> excludedStorages,
+            List<Storage> attemptedTargets)
+        {
+            if (excludedStorages == null || attemptedTargets == null)
+            {
+                return;
+            }
+
+            for (int i = 0; i < attemptedTargets.Count; i++)
+            {
+                excludedStorages.Remove(attemptedTargets[i]);
+            }
+
+            attemptedTargets.Clear();
         }
 
         private static StorageTransferResult TransferStoredFluid(
@@ -1030,138 +1133,168 @@ namespace StorageNetwork.Services
                 return StorageTransferResult.Idle;
             }
 
-            TransferItemSnapshot before = CaptureTransferItem(item);
             StorageItemUtility.StorageMatchTags matchTags = StorageItemUtility.GetStorageMatchTagsNonAlloc(item);
             Tag tag = matchTags.TransferTag;
-            Storage target = StorageTargetSelector.FindOutputTarget(
-                item,
-                matchTags,
-                excludedStorages,
-                specificTarget,
-                null,
-                sourceWorldId,
-                source);
-            if (target == null)
+            float remaining = mass;
+            float totalMoved = 0f;
+            List<Storage> attemptedTargets = null;
+            Storage target = SelectOutputTarget(
+                item, matchTags, excludedStorages, specificTarget, null, sourceWorldId, source, false);
+            while (target != null && remaining > PICKUPABLETUNING.MINIMUM_PICKABLE_AMOUNT)
             {
-                return StorageTransferResult.Blocked(StorageItemUtility.GetItemDisplayName(item, tag));
-            }
-
-            float transferAmount = Mathf.Min(mass, Mathf.Max(0f, target.RemainingCapacity()));
-            if (transferAmount <= PICKUPABLETUNING.MINIMUM_PICKABLE_AMOUNT)
-            {
-                return StorageTransferResult.Blocked(StorageItemUtility.GetItemDisplayName(item, tag));
-            }
-
-            if (transferAmount + PICKUPABLETUNING.MINIMUM_PICKABLE_AMOUNT >= mass)
-            {
-                float stored = StoreFluidChunkAndGetStoredMass(target, primaryElement, mass, conduitType);
-                if (stored > PICKUPABLETUNING.MINIMUM_PICKABLE_AMOUNT)
+                float capacity = Mathf.Max(0f, target.RemainingCapacity());
+                if (capacity <= PICKUPABLETUNING.MINIMUM_PICKABLE_AMOUNT)
                 {
-                    RecordStorageGain(
-                        target,
-                        before,
-                        before.GetAmountForMass(stored),
-                        stored);
-                }
-
-                if (stored + PICKUPABLETUNING.MINIMUM_PICKABLE_AMOUNT >= mass)
-                {
-                    source.ConsumeIgnoringDisease(item);
-                    RecordKnownStorageLoss(
-                        source,
-                        before,
-                        before.Amount,
-                        before.MassKg);
-                    return new StorageTransferResult(stored, null);
-                }
-
-                if (stored > PICKUPABLETUNING.MINIMUM_PICKABLE_AMOUNT)
-                {
-                    Pickupable storedPortion = pickupable.Take(stored);
-                    if (storedPortion != null)
+                    StorageNetworkContentIndexService.Invalidate(target);
+                    if (!ExcludeAttemptedTarget(excludedStorages, ref attemptedTargets, target))
                     {
-                        TransferItemSnapshot removed =
-                            CaptureTransferItem(storedPortion.gameObject);
-                        Util.KDestroyGameObject(storedPortion.gameObject);
-                        RecordKnownStorageLoss(
-                            source,
-                            removed,
-                            removed.Amount,
-                            removed.MassKg);
+                        break;
+                    }
+
+                    target = SelectOutputTarget(
+                        item, matchTags, excludedStorages, specificTarget, null, sourceWorldId, source, false);
+                    continue;
+                }
+
+                float transferAmount = Mathf.Min(remaining, capacity);
+                if (transferAmount <= PICKUPABLETUNING.MINIMUM_PICKABLE_AMOUNT)
+                {
+                    if (!ExcludeAttemptedTarget(excludedStorages, ref attemptedTargets, target))
+                    {
+                        break;
+                    }
+
+                    target = SelectOutputTarget(
+                        item, matchTags, excludedStorages, specificTarget, null, sourceWorldId, source, false);
+                    continue;
+                }
+
+                TransferItemSnapshot before = CaptureTransferItem(item);
+                if (transferAmount + PICKUPABLETUNING.MINIMUM_PICKABLE_AMOUNT >= remaining)
+                {
+                    float stored = StoreFluidChunkAndGetStoredMass(target, primaryElement, remaining, conduitType);
+                    if (stored > PICKUPABLETUNING.MINIMUM_PICKABLE_AMOUNT)
+                    {
+                        RecordStorageGain(target, before, before.GetAmountForMass(stored), stored);
+                        totalMoved += stored;
+                        remaining -= stored;
+                    }
+
+                    if (remaining <= PICKUPABLETUNING.MINIMUM_PICKABLE_AMOUNT)
+                    {
+                        source.ConsumeIgnoringDisease(item);
+                        RecordKnownStorageLoss(source, before, before.Amount, before.MassKg);
+                        remaining = 0f;
+                        break;
+                    }
+
+                    if (stored > PICKUPABLETUNING.MINIMUM_PICKABLE_AMOUNT)
+                    {
+                        Pickupable storedPortion = pickupable.Take(stored);
+                        if (storedPortion != null)
+                        {
+                            TransferItemSnapshot removed = CaptureTransferItem(storedPortion.gameObject);
+                            Util.KDestroyGameObject(storedPortion.gameObject);
+                            RecordKnownStorageLoss(source, removed, removed.Amount, removed.MassKg);
+                        }
+
+                        source.Trigger(-1697596308, item);
+                        source.OnStorageChange?.Invoke(item);
+                    }
+                    else
+                    {
+                        float fallbackMoved = TransferStoredObject(source, target, item, remaining);
+                        if (fallbackMoved > PICKUPABLETUNING.MINIMUM_PICKABLE_AMOUNT)
+                        {
+                            totalMoved += fallbackMoved;
+                            remaining -= fallbackMoved;
+                        }
+                    }
+
+                    if (!IsItemStoredIn(source, item) ||
+                        !ExcludeAttemptedTarget(excludedStorages, ref attemptedTargets, target))
+                    {
+                        break;
+                    }
+
+                    target = SelectOutputTarget(
+                        item, matchTags, excludedStorages, specificTarget, null, sourceWorldId, source, false);
+                    continue;
+                }
+
+                Pickupable taken = pickupable.Take(transferAmount);
+                PrimaryElement takenElement = taken != null ? taken.GetComponent<PrimaryElement>() : null;
+                float moved = takenElement != null ? Mathf.Max(0f, takenElement.Mass) : 0f;
+                if (takenElement == null || moved <= PICKUPABLETUNING.MINIMUM_PICKABLE_AMOUNT)
+                {
+                    if (!ExcludeAttemptedTarget(excludedStorages, ref attemptedTargets, target))
+                    {
+                        break;
+                    }
+
+                    target = SelectOutputTarget(
+                        item, matchTags, excludedStorages, specificTarget, null, sourceWorldId, source, false);
+                    continue;
+                }
+
+                // Capture the object returned by Take before AddLiquid/AddGas mutates or
+                // destroys it. Looking at the original source object afterwards is not
+                // reliable when Take returned that same object and destruction is delayed.
+                TransferItemSnapshot takenSnapshot = CaptureTransferItem(taken.gameObject);
+                float storedFromTaken = StoreFluidChunkAndGetStoredMass(target, takenElement, moved, conduitType);
+                if (storedFromTaken <= PICKUPABLETUNING.MINIMUM_PICKABLE_AMOUNT)
+                {
+                    target.Store(taken.gameObject, hide_popups: true, block_events: false, do_disease_transfer: true, is_deserializing: false);
+                    source.Trigger(-1697596308, item);
+                    source.OnStorageChange?.Invoke(item);
+                    RecordKnownTransfer(source, target, takenSnapshot, takenSnapshot.Amount, takenSnapshot.MassKg);
+                    totalMoved += moved;
+                    remaining -= moved;
+                }
+                else
+                {
+                    float storedChunk = storedFromTaken;
+                    if (storedFromTaken + PICKUPABLETUNING.MINIMUM_PICKABLE_AMOUNT >= moved)
+                    {
+                        Util.KDestroyGameObject(taken.gameObject);
+                    }
+                    else
+                    {
+                        float remainderMass = moved - storedFromTaken;
+                        PrimaryElement takenRemainderElement = taken.GetComponent<PrimaryElement>();
+                        if (takenRemainderElement != null)
+                        {
+                            takenRemainderElement.Mass = remainderMass;
+                        }
+
+                        target.Store(taken.gameObject, hide_popups: true, block_events: false, do_disease_transfer: true, is_deserializing: false);
+                        storedChunk = moved;
                     }
 
                     source.Trigger(-1697596308, item);
                     source.OnStorageChange?.Invoke(item);
+                    RecordKnownTransfer(source, target, takenSnapshot, takenSnapshot.Amount, takenSnapshot.MassKg);
+                    totalMoved += storedChunk;
+                    remaining -= storedChunk;
                 }
 
-                float fallbackMoved = TransferStoredObject(source, target, item, mass - stored);
-                float totalMoved = stored + fallbackMoved;
-                return totalMoved > PICKUPABLETUNING.MINIMUM_PICKABLE_AMOUNT
-                    ? new StorageTransferResult(
-                        totalMoved,
-                        IsItemStoredIn(source, item) && GetTransferableAmount(item) > PICKUPABLETUNING.MINIMUM_PICKABLE_AMOUNT
-                            ? StorageItemUtility.GetItemDisplayName(item, tag)
-                            : null)
-                    : StorageTransferResult.Blocked(StorageItemUtility.GetItemDisplayName(item, tag));
-            }
-
-            Pickupable taken = pickupable.Take(transferAmount);
-            PrimaryElement takenElement = taken != null ? taken.GetComponent<PrimaryElement>() : null;
-            float moved = takenElement != null ? Mathf.Max(0f, takenElement.Mass) : 0f;
-            if (takenElement == null || moved <= PICKUPABLETUNING.MINIMUM_PICKABLE_AMOUNT)
-            {
-                return StorageTransferResult.Blocked(StorageItemUtility.GetItemDisplayName(item, tag));
-            }
-
-            // Capture the object returned by Take before AddLiquid/AddGas mutates or
-            // destroys it.  Looking at the original source object afterwards is not
-            // reliable when Take returned that same object and destruction is delayed.
-            TransferItemSnapshot takenSnapshot = CaptureTransferItem(taken.gameObject);
-
-            float storedFromTaken = StoreFluidChunkAndGetStoredMass(target, takenElement, moved, conduitType);
-            if (storedFromTaken <= PICKUPABLETUNING.MINIMUM_PICKABLE_AMOUNT)
-            {
-                target.Store(taken.gameObject, hide_popups: true, block_events: false, do_disease_transfer: true, is_deserializing: false);
-                source.Trigger(-1697596308, item);
-                source.OnStorageChange?.Invoke(item);
-                RecordKnownTransfer(
-                    source,
-                    target,
-                    takenSnapshot,
-                    takenSnapshot.Amount,
-                    takenSnapshot.MassKg);
-                return new StorageTransferResult(moved, StorageItemUtility.GetItemDisplayName(item, tag));
-            }
-
-            if (storedFromTaken + PICKUPABLETUNING.MINIMUM_PICKABLE_AMOUNT >= moved)
-            {
-                Util.KDestroyGameObject(taken.gameObject);
-            }
-            else
-            {
-                float remainderMass = moved - storedFromTaken;
-                PrimaryElement takenRemainderElement = taken.GetComponent<PrimaryElement>();
-                if (takenRemainderElement != null)
+                if (remaining <= PICKUPABLETUNING.MINIMUM_PICKABLE_AMOUNT || !IsItemStoredIn(source, item) ||
+                    !ExcludeAttemptedTarget(excludedStorages, ref attemptedTargets, target))
                 {
-                    takenRemainderElement.Mass = remainderMass;
+                    break;
                 }
 
-                target.Store(taken.gameObject, hide_popups: true, block_events: false, do_disease_transfer: true, is_deserializing: false);
+                target = SelectOutputTarget(
+                    item, matchTags, excludedStorages, specificTarget, null, sourceWorldId, source, false);
             }
 
-            source.Trigger(-1697596308, item);
-            source.OnStorageChange?.Invoke(item);
-            RecordKnownTransfer(
-                source,
-                target,
-                takenSnapshot,
-                takenSnapshot.Amount,
-                takenSnapshot.MassKg);
-            return new StorageTransferResult(
-                moved,
-                IsItemStoredIn(source, item) && GetTransferableAmount(item) > PICKUPABLETUNING.MINIMUM_PICKABLE_AMOUNT
-                    ? StorageItemUtility.GetItemDisplayName(item, tag)
-                    : null);
+            RestoreAttemptedTargets(excludedStorages, attemptedTargets);
+            if (remaining > PICKUPABLETUNING.MINIMUM_PICKABLE_AMOUNT)
+            {
+                return new StorageTransferResult(totalMoved, StorageItemUtility.GetItemDisplayName(item, tag));
+            }
+
+            return new StorageTransferResult(totalMoved, null);
         }
 
         private static bool IsExpectedFluid(GameObject item, ConduitType conduitType)

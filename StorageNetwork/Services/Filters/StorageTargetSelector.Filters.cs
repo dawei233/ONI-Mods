@@ -47,7 +47,7 @@ namespace StorageNetwork.Services
                    StorageNetworkStorageRules.IsConnectedNetworkStorage(target) &&
                    !StorageNetworkStorageRules.IsMinionStorage(target) &&
                    !StorageNetworkStorageRules.IsProductionStorage(target) &&
-                   StorageNetworkContentIndexService.GetRemainingCapacity(target) > PICKUPABLETUNING.MINIMUM_PICKABLE_AMOUNT &&
+                   HasOutputCapacity(target) &&
                    IsStorageAccepting(target, matchTags) &&
                    !IsItemOwnedByStorage(target, item);
         }
@@ -61,9 +61,27 @@ namespace StorageNetwork.Services
                    StorageNetworkStorageRules.IsConnectedNetworkStorage(target) &&
                    !StorageNetworkStorageRules.IsMinionStorage(target) &&
                    !StorageNetworkStorageRules.IsProductionStorage(target) &&
-                   StorageNetworkContentIndexService.GetRemainingCapacity(target) > PICKUPABLETUNING.MINIMUM_PICKABLE_AMOUNT &&
+                   HasOutputCapacity(target) &&
                    IsStorageAccepting(target, matchTags) &&
                    !IsItemOwnedByStorage(target, item);
+        }
+
+        // Index records can be missing capacity for freshly completed/connected
+        // servers (or briefly lag behind native storage). Treat a server with real
+        // free space as usable instead of filtering out empty new servers.
+        private static bool HasOutputCapacity(Storage target)
+        {
+            if (target == null)
+            {
+                return false;
+            }
+
+            if (StorageNetworkContentIndexService.GetRemainingCapacity(target) > PICKUPABLETUNING.MINIMUM_PICKABLE_AMOUNT)
+            {
+                return true;
+            }
+
+            return target.RemainingCapacity() > PICKUPABLETUNING.MINIMUM_PICKABLE_AMOUNT;
         }
 
         private static bool IsUsableOutputTargetNative(

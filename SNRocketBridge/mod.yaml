@@ -1,0 +1,3 @@
+title: "SN Rocket Bridge"
+description: "StorageNetwork 补丁：让火箭船舱内的储存网络端口也能连上主星（主世界）的网络服务器（跨世界可达性始终开启，并把所有火箭内部世界挂到主星）。"
+staticID: "SNRocketBridge"

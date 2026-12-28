@@ -1,0 +1,3 @@
+title: "SN OutputPort Supply"
+description: "StorageNetwork 补丁：新增独立建筑「材料输出端口（人力）」，无轨道模块，自带「向人工输出」开关与「允许人力操作」选项；开启后按世界待满足需求（建造/烹饪/农用站肥料等取货任务）自动从储存网络拉取缺口供复制人自取，取消后多余材料自动退回网络。原版材料出网端口保持原样。"
+staticID: "SNOutputPortSupply"

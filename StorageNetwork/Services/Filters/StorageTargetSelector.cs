@@ -1247,6 +1247,13 @@ namespace StorageNetwork.Services
                 float available = GetAmountAvailableByAnyMatchTag(target, matchTags);
                 bool filterAccepting = IsFilterAccepting(target, matchTags);
                 float remaining = StorageNetworkContentIndexService.GetRemainingCapacity(target);
+                if (remaining <= PICKUPABLETUNING.MINIMUM_PICKABLE_AMOUNT)
+                {
+                    // Index may not have a snapshot/capacity for a freshly completed
+                    // or emptied server; fall back to its native remaining capacity.
+                    remaining = Mathf.Max(0f, target.RemainingCapacity());
+                }
+
                 if (best == null ||
                     available > bestAvailable ||
                     (Mathf.Approximately(available, bestAvailable) && filterAccepting && !bestFilterAccepting) ||
@@ -1293,6 +1300,13 @@ namespace StorageNetwork.Services
                 float available = GetAmountAvailableByAnyMatchTag(target, matchTags);
                 bool filterAccepting = IsFilterAccepting(target, matchTags);
                 float remaining = StorageNetworkContentIndexService.GetRemainingCapacity(target);
+                if (remaining <= PICKUPABLETUNING.MINIMUM_PICKABLE_AMOUNT)
+                {
+                    // Index may not have a snapshot/capacity for a freshly completed
+                    // or emptied server; fall back to its native remaining capacity.
+                    remaining = Mathf.Max(0f, target.RemainingCapacity());
+                }
+
                 if (best == null ||
                     available > bestAvailable ||
                     (Mathf.Approximately(available, bestAvailable) && filterAccepting && !bestFilterAccepting) ||
@@ -1340,6 +1354,13 @@ namespace StorageNetwork.Services
                 float available = GetAmountAvailableByAnyMatchTag(target, matchTags);
                 bool filterAccepting = IsFilterAccepting(target, matchTags);
                 float remaining = StorageNetworkContentIndexService.GetRemainingCapacity(target);
+                if (remaining <= PICKUPABLETUNING.MINIMUM_PICKABLE_AMOUNT)
+                {
+                    // Index may not have a snapshot/capacity for a freshly completed
+                    // or emptied server; fall back to its native remaining capacity.
+                    remaining = Mathf.Max(0f, target.RemainingCapacity());
+                }
+
                 if (best == null ||
                     available > bestAvailable ||
                     (Mathf.Approximately(available, bestAvailable) && filterAccepting && !bestFilterAccepting) ||
@@ -1387,6 +1408,13 @@ namespace StorageNetwork.Services
                 float available = GetAmountAvailableByAnyMatchTag(target, matchTags);
                 bool filterAccepting = IsFilterAccepting(target, matchTags);
                 float remaining = StorageNetworkContentIndexService.GetRemainingCapacity(target);
+                if (remaining <= PICKUPABLETUNING.MINIMUM_PICKABLE_AMOUNT)
+                {
+                    // Index may not have a snapshot/capacity for a freshly completed
+                    // or emptied server; fall back to its native remaining capacity.
+                    remaining = Mathf.Max(0f, target.RemainingCapacity());
+                }
+
                 if (best == null ||
                     available > bestAvailable ||
                     (Mathf.Approximately(available, bestAvailable) && filterAccepting && !bestFilterAccepting) ||
