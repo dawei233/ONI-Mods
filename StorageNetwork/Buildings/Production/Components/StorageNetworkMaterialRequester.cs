@@ -77,6 +77,13 @@ namespace StorageNetwork.Components
         private readonly Tag[] sourceWantedTagBuffer = new Tag[1];
         private readonly QueuedRecipeComparer queuedRecipeComparer = new QueuedRecipeComparer();
         private bool knownRecipeResultTagsBuilt;
+        // 材料请求配方回退：为缺料卡住的配方囤在进料栏里的固体材料退回网络、改用下一条能凑齐原料的排队配方。
+        private readonly List<ComplexRecipe> recipeCandidateBuffer = new List<ComplexRecipe>(8);
+        private readonly List<Storage> materialAvailabilitySourceBuffer = new List<Storage>();
+        private readonly Dictionary<Tag, float> materialNetworkAvailabilityUnits = new Dictionary<Tag, float>();
+        private readonly List<GameObject> materialReleaseBuffer = new List<GameObject>();
+        private string activeRecipeId;
+        private string blockedRecipeId;
 
         public string LastStatus => lastStatus;
         public string LastOutputStatus => lastOutputStatus;
@@ -115,6 +122,8 @@ namespace StorageNetwork.Components
 
             if (!RequestEnabled || fabricator.inStorage == null)
             {
+                activeRecipeId = null;
+                blockedRecipeId = null;
                 materialRequestWake.Reset();
                 RemoveMaterialRequestStatus();
                 return;
@@ -123,13 +132,49 @@ namespace StorageNetwork.Components
             ComplexRecipe recipe = GetRecipeToRequest();
             if (recipe == null || recipe.ingredients == null)
             {
+                activeRecipeId = null;
+                blockedRecipeId = null;
                 lastStatus = Loc.Get(Loc.UI.STORAGE_NETWORK.MATERIAL_STATUS_NO_QUEUE);
                 requestCooldown = Config.Instance.MaterialRequestRetryCooldownSeconds;
                 RemoveMaterialRequestStatus();
                 return;
             }
 
+            if (!string.Equals(activeRecipeId, recipe.id, StringComparison.Ordinal))
+            {
+                activeRecipeId = recipe.id;
+                blockedRecipeId = null;
+                requestCooldown = 0f;
+                materialRequestWake.Reset();
+            }
+
             RefreshMaterialRequestStatus();
+
+            // 非订单中心制造台：按“网络里能否真的凑齐至少一批原料”来校验当前选中的配方；
+            // 当前配方缺料（例如炼钢缺精炼碳）时已在 GetRecipeToRequest 里改选下一条可做的排队配方，
+            // 这里只负责报告缺料状态、不拉半截材料，并把卡住配方囤在进料栏里的材料退回网络。
+            if (!(fabricator is StorageNetworkOrderProductionCenterFabricator))
+            {
+                if (!IsRecipeSuppliable(recipe))
+                {
+                    blockedRecipeId = recipe.id;
+                    Tag shortageTag = FindRecipeShortageTag(recipe);
+                    lastStatus = shortageTag != Tag.Invalid
+                        ? string.Format(Loc.Get(Loc.UI.STORAGE_NETWORK.MATERIAL_STATUS_MISSING_SOURCE), GetTagDisplayName(shortageTag))
+                        : Loc.Get(Loc.UI.STORAGE_NETWORK.MATERIAL_STATUS_NO_QUEUE);
+                    requestCooldown = Config.Instance.MaterialRequestRetryCooldownSeconds;
+                    return;
+                }
+
+                if (string.Equals(blockedRecipeId, recipe.id, StringComparison.Ordinal))
+                {
+                    blockedRecipeId = null;
+                    requestCooldown = 0f;
+                    materialRequestWake.Reset();
+                }
+
+                ReleaseBlockedRecipeMaterials(recipe);
+            }
             if (!materialRequestWake.IsWaiting && requestCooldown > 0f)
             {
                 requestCooldown -= dt;
@@ -321,6 +366,67 @@ namespace StorageNetwork.Components
 
         private ComplexRecipe GetRecipeToRequest()
         {
+            if (fabricator is StorageNetworkOrderProductionCenterFabricator)
+            {
+                return GetRecipeToRequestLegacy();
+            }
+
+            recipeCandidateBuffer.Clear();
+            ComplexRecipe current = fabricator.CurrentWorkingOrder;
+            if (current != null && NeedsAnyIngredient(current) && !recipeCandidateBuffer.Contains(current))
+            {
+                recipeCandidateBuffer.Add(current);
+            }
+
+            ComplexRecipe next = fabricator.NextOrder;
+            if (next != null && NeedsAnyIngredient(next) && !recipeCandidateBuffer.Contains(next))
+            {
+                recipeCandidateBuffer.Add(next);
+            }
+
+            List<ComplexRecipe> queuedRecipes = queuedRecipeBuffer;
+            queuedRecipes.Clear();
+            foreach (ComplexRecipe recipe in fabricator.GetRecipes())
+            {
+                if (recipe != null && fabricator.IsRecipeQueued(recipe))
+                {
+                    queuedRecipes.Add(recipe);
+                }
+            }
+
+            queuedRecipeComparer.Fabricator = fabricator;
+            queuedRecipes.Sort(queuedRecipeComparer);
+            for (int i = 0; i < queuedRecipes.Count; i++)
+            {
+                ComplexRecipe recipe = queuedRecipes[i];
+                if (NeedsAnyIngredient(recipe) && !recipeCandidateBuffer.Contains(recipe))
+                {
+                    recipeCandidateBuffer.Add(recipe);
+                }
+            }
+
+            if (recipeCandidateBuffer.Count == 0)
+            {
+                return null;
+            }
+
+            // 按原优先级（当前工作配方 → 下一配方 → 排队配方）找第一条“网络里确实能凑齐至少一批原料”的配方；
+            // 炼钢缺精炼碳时可自动改用同样排队的炼铁，而不是一直卡在炼钢上报缺料。
+            materialNetworkAvailabilityUnits.Clear();
+            for (int i = 0; i < recipeCandidateBuffer.Count; i++)
+            {
+                if (IsRecipeSuppliable(recipeCandidateBuffer[i]))
+                {
+                    return recipeCandidateBuffer[i];
+                }
+            }
+
+            // 全都没法凑齐时保留原第一候选（只用于显示缺什么材料，不再拉半截材料）。
+            return recipeCandidateBuffer[0];
+        }
+
+        private ComplexRecipe GetRecipeToRequestLegacy()
+        {
             if (fabricator.CurrentWorkingOrder != null && NeedsAnyIngredient(fabricator.CurrentWorkingOrder))
             {
                 return fabricator.CurrentWorkingOrder;
@@ -354,6 +460,232 @@ namespace StorageNetwork.Components
             }
 
             return null;
+        }
+
+        /// <summary>
+        /// 该配方是否至少能凑齐“一批”原料：对每个原料，判断进料栏已有量 + 网络可用量是否达到单批需求。
+        /// 只要求至少一批，不要求一次凑满全部批次目标，避免网络库存分批到达时被误判为缺料。
+        /// </summary>
+        private bool IsRecipeSuppliable(ComplexRecipe recipe)
+        {
+            if (recipe?.ingredients == null || fabricator?.inStorage == null)
+            {
+                return false;
+            }
+
+            foreach (ComplexRecipe.RecipeElement ingredient in recipe.ingredients)
+            {
+                if (ingredient.material == Tag.Invalid || ingredient.amount <= PICKUPABLETUNING.MINIMUM_PICKABLE_AMOUNT)
+                {
+                    continue;
+                }
+
+                float inStorage = GetMatchingAmountAvailable(fabricator.inStorage, ingredient.material);
+                if (inStorage >= ingredient.amount - PICKUPABLETUNING.MINIMUM_PICKABLE_AMOUNT)
+                {
+                    continue;
+                }
+
+                float network = GetNetworkAvailableUnits(ingredient.material);
+                if (inStorage + network < ingredient.amount - PICKUPABLETUNING.MINIMUM_PICKABLE_AMOUNT)
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        private Tag FindRecipeShortageTag(ComplexRecipe recipe)
+        {
+            if (recipe?.ingredients == null || fabricator?.inStorage == null)
+            {
+                return Tag.Invalid;
+            }
+
+            foreach (ComplexRecipe.RecipeElement ingredient in recipe.ingredients)
+            {
+                if (ingredient.material == Tag.Invalid || ingredient.amount <= PICKUPABLETUNING.MINIMUM_PICKABLE_AMOUNT)
+                {
+                    continue;
+                }
+
+                float inStorage = GetMatchingAmountAvailable(fabricator.inStorage, ingredient.material);
+                if (inStorage >= ingredient.amount - PICKUPABLETUNING.MINIMUM_PICKABLE_AMOUNT)
+                {
+                    continue;
+                }
+
+                if (inStorage + GetNetworkAvailableUnits(ingredient.material) < ingredient.amount - PICKUPABLETUNING.MINIMUM_PICKABLE_AMOUNT)
+                {
+                    return ingredient.material;
+                }
+            }
+
+            return Tag.Invalid;
+        }
+
+        private float GetNetworkAvailableUnits(Tag tag)
+        {
+            if (tag == Tag.Invalid)
+            {
+                return 0f;
+            }
+
+            float cached;
+            if (materialNetworkAvailabilityUnits.TryGetValue(tag, out cached))
+            {
+                return cached;
+            }
+
+            float massPerUnit = GetMassPerUnit(tag);
+            FillSourceStorages(tag, materialAvailabilitySourceBuffer);
+            float mass = 0f;
+            for (int i = 0; i < materialAvailabilitySourceBuffer.Count; i++)
+            {
+                Storage source = materialAvailabilitySourceBuffer[i];
+                if (source != null)
+                {
+                    mass += GetMatchingMassAvailable(source, tag);
+                }
+            }
+
+            float units = massPerUnit > 0f ? mass / massPerUnit : mass;
+            materialNetworkAvailabilityUnits[tag] = units;
+            return units;
+        }
+
+        private static bool MatchesRecipeIngredients(ComplexRecipe recipe, GameObject item)
+        {
+            if (recipe?.ingredients == null || item == null)
+            {
+                return false;
+            }
+
+            foreach (ComplexRecipe.RecipeElement ingredient in recipe.ingredients)
+            {
+                if (ingredient.material != Tag.Invalid && StorageItemUtility.MatchesStorageTag(item, ingredient.material))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        /// <summary>
+        /// 把进料栏（inStorage）里属于“已排队但目前凑不齐原料”的其它配方、且当前选中配方用不到的固体材料退回储存网络。
+        /// 只动固体：金属精炼器的冷却液等液体（以及气体）留在建筑里，不动。
+        /// </summary>
+        private void ReleaseBlockedRecipeMaterials(ComplexRecipe selectedRecipe)
+        {
+            if (selectedRecipe == null || fabricator?.inStorage?.items == null)
+            {
+                return;
+            }
+
+            materialReleaseBuffer.Clear();
+            List<GameObject> items = fabricator.inStorage.items;
+            for (int i = 0; i < items.Count; i++)
+            {
+                GameObject item = items[i];
+                if (item != null)
+                {
+                    materialReleaseBuffer.Add(item);
+                }
+            }
+
+            if (materialReleaseBuffer.Count == 0)
+            {
+                return;
+            }
+
+            float releasedMassKg = 0f;
+            ComplexRecipe[] recipes = fabricator.GetRecipes();
+            for (int i = 0; i < materialReleaseBuffer.Count; i++)
+            {
+                GameObject item = materialReleaseBuffer[i];
+                if (item == null || !fabricator.inStorage.items.Contains(item))
+                {
+                    continue;
+                }
+
+                PrimaryElement primaryElement = item.GetComponent<PrimaryElement>();
+                if (primaryElement == null ||
+                    primaryElement.Element == null ||
+                    primaryElement.Mass <= PICKUPABLETUNING.MINIMUM_PICKABLE_AMOUNT ||
+                    primaryElement.Element.IsLiquid ||
+                    primaryElement.Element.IsGas)
+                {
+                    continue;
+                }
+
+                KPrefabID prefabId = item.GetComponent<KPrefabID>();
+                if (prefabId == null)
+                {
+                    continue;
+                }
+
+                if (fabricator.keepAdditionalTag != Tag.Invalid && prefabId.HasTag(fabricator.keepAdditionalTag))
+                {
+                    continue;
+                }
+
+                if (MatchesRecipeIngredients(selectedRecipe, item))
+                {
+                    continue;
+                }
+
+                bool belongsToBlockedQueuedRecipe = false;
+                bool belongsToSuppliableRecipe = false;
+                for (int r = 0; r < recipes.Length; r++)
+                {
+                    ComplexRecipe other = recipes[r];
+                    if (other == null || other.id == selectedRecipe.id)
+                    {
+                        continue;
+                    }
+
+                    if (!fabricator.IsRecipeQueued(other) || !MatchesRecipeIngredients(other, item))
+                    {
+                        continue;
+                    }
+
+                    if (IsRecipeSuppliable(other))
+                    {
+                        belongsToSuppliableRecipe = true;
+                        break;
+                    }
+
+                    belongsToBlockedQueuedRecipe = true;
+                }
+
+                if (!belongsToBlockedQueuedRecipe || belongsToSuppliableRecipe)
+                {
+                    continue;
+                }
+
+                Pickupable pickupable = item.GetComponent<Pickupable>();
+                if (pickupable != null && pickupable.ReservedAmount > 0.001f)
+                {
+                    continue;
+                }
+
+                StorageTransferResult result = NetworkStorageTransferService.TransferStoredItemToNetwork(
+                    fabricator.inStorage,
+                    item,
+                    BuildSourceExclusions(),
+                    null,
+                    false,
+                    null);
+                releasedMassKg += result.MovedKg;
+            }
+
+            if (releasedMassKg > PICKUPABLETUNING.MINIMUM_PICKABLE_AMOUNT)
+            {
+                RequestedKg = Mathf.Max(0f, RequestedKg - releasedMassKg);
+                fabricator.SetQueueDirty();
+            }
         }
 
         private bool NeedsAnyIngredient(ComplexRecipe recipe)
