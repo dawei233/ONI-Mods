@@ -93,7 +93,7 @@ namespace SNOutputPortSupply
             }
 
             installed = true;
-            Debug.Log("[SNOutputPortSupply] installed (v3.6.1): dedicated duplicant output port serves both its own world and the planet its rocket is landed on; each port pulls the full demand so duplicants can pick from the nearest one.");
+            Debug.Log("[SNOutputPortSupply] installed (v3.7.0): dedicated duplicant output port serves both its own world and the planet its rocket is landed on; each port pulls the full demand so duplicants can pick from the nearest one; StorageFetch from the port into ComplexFabricator ingredient storage is allowed.");
         }
 
         /// <summary>端口可输出的固体资源分类（覆盖 Storage Locker 标准分类 + 食物/烹饪原料，供筛选清单使用）。</summary>
@@ -108,6 +108,7 @@ namespace SNOutputPortSupply
         }
 
         // 人力端口里的材料只用于“供料类”取货任务（建造/施肥/烹饪等）；禁止被 StorageFetch（清扫/储存进服务器、入网端口、箱子）拿走。
+        // 但制造台/精炼炉等建筑从端口取原料用的也是 StorageFetch，必须放行，否则小人会无视端口里的原料（分子熔炉缺异构树液、服装制造机缺旧气压服等）。
         private static void IsFetchablePickupPostfix(Pickupable pickup, FetchChore chore, Storage destination, ref bool __result)
         {
             if (!__result || pickup == null || chore == null) return;
@@ -116,6 +117,12 @@ namespace SNOutputPortSupply
             Db db = Db.Get();
             if (db != null && db.ChoreTypes != null && chore.choreType == db.ChoreTypes.StorageFetch)
             {
+                // 目的地是制造台（ComplexFabricator，含分子熔炉/金属精炼器/烹饪台/服装制造机等）的进料栏时放行
+                if (destination != null && destination.gameObject != null &&
+                    destination.gameObject.GetComponent<ComplexFabricator>() != null)
+                {
+                    return;
+                }
                 __result = false;
             }
         }
