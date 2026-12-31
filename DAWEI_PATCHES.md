@@ -70,3 +70,13 @@
 - 修复：人力端口默认修饰符改为 `{ Hide, Insulate }`（不加 Seal，保持复制人/机械臂可正常取货），
   并在 `OnSpawn` 对旧存档里端口内已有物品补调 `Storage.MakeItemTemperatureInsulated(item, true, false)`；
   物品被取走或退回网络时由 `Storage.Remove` 自动恢复换热。
+
+### 固体入网端口受火箭控制台“内部建筑限制”/停用控制（2026-12-31）
+
+- 现象：飞船里的固体入网端口被火箭控制台内部建筑限制（状态显示“许可：限制”）或逻辑停用时，
+  端口不再把缓存送进网络，但小人仍不断往端口缓存送货，物品卡死在缓存里。
+- 原因：`StorageNetworkSolidInputPortIngress.Sim1000ms` 在 `!operational.IsOperational` 时直接 return，
+  停掉了传输逻辑，却没取消 `FilteredStorage` 创建的取货任务；而 `FilteredStorage.IsFunctional()` 只看
+  Functional 标志，火箭限制设置的是 Requirement 标志（`rocketUsageAllowed`），所以取货任务仍然有效。
+- 修复：进入不可用状态的那一刻 `CleanupFilteredStorage()` 撤销取货任务，并把端口缓存已有物品
+  `TransferStoredItemsToNetwork` 退回储存网络；恢复可用时重建 `FilteredStorage` 并重新允许送货。

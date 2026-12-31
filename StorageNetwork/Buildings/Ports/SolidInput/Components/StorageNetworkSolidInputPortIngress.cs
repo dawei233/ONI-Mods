@@ -51,6 +51,7 @@ namespace StorageNetwork.Components
         private string cachedStatusText;
         private bool shouldMigrateManualOperation;
         private bool wasInputEnabled;
+        private bool deliverySuspended;
         private readonly StorageNetworkTransferWorkspace transferWorkspace = new StorageNetworkTransferWorkspace();
 
         public StorageNetworkMaterialRequester.OutputStoreMode CurrentInputStoreMode
@@ -125,9 +126,36 @@ namespace StorageNetwork.Components
         {
             if (operational != null && !operational.IsOperational)
             {
+                // 建筑被禁用或受火箭控制台“内部建筑限制”时：Operational 标志已置为不可用，
+                // 但 FilteredStorage 的取货任务只检查 Functional 标志、不会自动取消，小人仍会继续往端口送货，
+                // 而下方传输逻辑已停用 → 物品卡死在端口缓存里。
+                // 这里在进入不可用的那一刻撤销取货任务，并把缓存里已有物品退回储存网络。
+                if (!deliverySuspended)
+                {
+                    deliverySuspended = true;
+                    CleanupFilteredStorage();
+                    requestWake.Reset();
+                    retryTimer = 0f;
+                    flushElapsed = 0f;
+                    if (storage != null && storage.items != null && storage.items.Count > 0)
+                    {
+                        StorageNetworkPerformanceCounters.RecordPortRequestAttempt(gameObject.GetInstanceID());
+                        NetworkStorageTransferService.TransferStoredItemsToNetwork(
+                            storage,
+                            null,
+                            null,
+                            null,
+                            true,
+                            true,
+                            transferWorkspace);
+                        UpdateCachedStatusText();
+                    }
+                    wasInputEnabled = false;
+                }
                 return;
             }
 
+            deliverySuspended = false;
             SyncManualOperation();
             RefreshSolidInputPortStatus();
             if (storage == null)
