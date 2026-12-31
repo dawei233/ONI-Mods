@@ -29,6 +29,14 @@ namespace SNOutputPortSupply
 
         public const string NewPortId = "SNManualMaterialPort";
 
+        // 人力端口内缓存物品的储藏修饰符：隐藏 + 隔热（不参与外部换热，冰/食物等不会在端口里升温融化）。
+        // 只加 Hide/Insulate，不加 Seal，保持复制人/自动机械臂能照常取货。
+        internal static readonly List<Storage.StoredItemModifier> PortStorageModifiers = new List<Storage.StoredItemModifier>
+        {
+            Storage.StoredItemModifier.Hide,
+            Storage.StoredItemModifier.Insulate
+        };
+
         public override void OnLoad(Harmony harmony)
         {
             base.OnLoad(harmony);
@@ -93,7 +101,7 @@ namespace SNOutputPortSupply
             }
 
             installed = true;
-            Debug.Log("[SNOutputPortSupply] installed (v3.7.0): dedicated duplicant output port serves both its own world and the planet its rocket is landed on; each port pulls the full demand so duplicants can pick from the nearest one; StorageFetch from the port into ComplexFabricator ingredient storage is allowed.");
+            Debug.Log("[SNOutputPortSupply] installed (v3.8.0): dedicated duplicant output port serves both its own world and the planet its rocket is landed on; each port pulls the full demand so duplicants can pick from the nearest one; StorageFetch from the port into ComplexFabricator ingredient storage is allowed.");
         }
 
         /// <summary>端口可输出的固体资源分类（覆盖 Storage Locker 标准分类 + 食物/烹饪原料，供筛选清单使用）。</summary>
@@ -377,6 +385,9 @@ namespace SNOutputPortSupply
                 storage.showCapacityAsMainStatus = false;
                 // 旧存档里已建的端口：把储存过滤分类补全为“全部固体资源”（含食物/烹饪原料），筛选清单才能列出它们
                 storage.storageFilters = ModEntry.BuildSolidFilters();
+                // 端口内缓存物品与外部隔热（同 StorageNetwork 服务器/端口）：不随环境温度升温融化
+                storage.SetDefaultStoredItemModifiers(ModEntry.PortStorageModifiers);
+                ApplyInsulationToStoredItems();
             }
             SetupTreeFilter();
             HookResourceEvents();
@@ -387,6 +398,17 @@ namespace SNOutputPortSupply
             if (storage != null) PortStorages.Add(storage);
             Subscribe((int)GameHashes.CopySettings, OnCopySettingsDelegate);
             Sync(force: true, allowPull: false);
+        }
+
+        /// <summary>把端口里已有的物品（旧存档里已缓存的）补上隔热：禁用其 SimTemperatureTransfer，取出时 Storage.Remove 会自动恢复。</summary>
+        private void ApplyInsulationToStoredItems()
+        {
+            if (storage == null || storage.items == null) return;
+            for (int i = 0; i < storage.items.Count; i++)
+            {
+                GameObject item = storage.items[i];
+                if (item != null) Storage.MakeItemTemperatureInsulated(item, true, false);
+            }
         }
 
         protected override void OnCleanUp()
@@ -974,6 +996,7 @@ namespace SNOutputPortSupply
             storage.fetchCategory = Storage.FetchCategory.Building;
             storage.showCapacityStatusItem = false;
             storage.showCapacityAsMainStatus = false;
+            storage.SetDefaultStoredItemModifiers(ModEntry.PortStorageModifiers);   // 端口缓存物品隔热，不参与外部换热
 
             TreeFilterable treeFilterable = go.AddOrGet<TreeFilterable>();
             treeFilterable.dropIncorrectOnFilterChange = false;

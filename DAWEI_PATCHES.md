@@ -61,3 +61,12 @@
 - 修复：`IsFetchablePickupPostfix` 对 `StorageFetch` 放行“目的地是 `ComplexFabricator` 进料栏”的情形，
   其余（搬去服务器/入网端口/普通储物箱）仍照旧禁止。复制人重新可以从最近的人力端口取异构树液、
   羽毛纤维/芦苇纤维等送给分子熔炉，网络里的深渊晶石由材料请求器继续按需拉到进料栏。
+
+### 人力端口缓存隔热（2026-12-30，SNOutputPortSupply v3.8.0）
+
+- 现象：服务器/端口里缓存的冰等物品会和外部换热，冰在端口里升温融化、水流得到处都是。
+- 原因：StorageNetwork 自带的服务器/端口都用 `Storage.StandardInsulatedStorage`（Disable 物品 SimTemperatureTransfer），
+  但 `SNManualMaterialPort` 新建的 Storage 没有设置储藏修饰符（默认只有 Hide），缓存物体会随环境温度变化。
+- 修复：人力端口默认修饰符改为 `{ Hide, Insulate }`（不加 Seal，保持复制人/机械臂可正常取货），
+  并在 `OnSpawn` 对旧存档里端口内已有物品补调 `Storage.MakeItemTemperatureInsulated(item, true, false)`；
+  物品被取走或退回网络时由 `Storage.Remove` 自动恢复换热。
