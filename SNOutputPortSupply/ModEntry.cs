@@ -101,7 +101,7 @@ namespace SNOutputPortSupply
             }
 
             installed = true;
-            Debug.Log("[SNOutputPortSupply] installed (v3.8.0): dedicated duplicant output port serves both its own world and the planet its rocket is landed on; each port pulls the full demand so duplicants can pick from the nearest one; StorageFetch from the port into ComplexFabricator ingredient storage is allowed.");
+            Debug.Log("[SNOutputPortSupply] installed (v3.9.0): dedicated duplicant output port serves both its own world and the planet its rocket is landed on; each port pulls the full demand so duplicants can pick from the nearest one; StorageFetch from the port into ComplexFabricator ingredient storage is allowed.");
         }
 
         /// <summary>端口可输出的固体资源分类（覆盖 Storage Locker 标准分类 + 食物/烹饪原料，供筛选清单使用）。</summary>
@@ -355,6 +355,7 @@ namespace SNOutputPortSupply
 
         private Storage storage;
         private Automatable automatable;
+        private Operational operational;
         private TreeFilterable treeFilterable;
         private bool eventsHooked;
         private bool synced;
@@ -378,6 +379,7 @@ namespace SNOutputPortSupply
             base.OnSpawn();
             storage = GetComponent<Storage>();
             automatable = GetComponent<Automatable>();
+            operational = GetComponent<Operational>();
             if (storage != null)
             {
                 storage.capacityKg = EffectiveCapacityKg;   // 旧存档里已建的端口也一起放大容量
@@ -605,9 +607,13 @@ namespace SNOutputPortSupply
         {
             if (storage == null) storage = GetComponent<Storage>();
             if (automatable == null) automatable = GetComponent<Automatable>();
+            if (operational == null) operational = GetComponent<Operational>();
             if (storage == null) return;
 
-            bool manualAllowed = automatable == null || !automatable.GetAutomationOnly();
+            // 建筑被禁用（BuildingEnabledButton）、被火箭控制台内部建筑限制（rocketUsageAllowed）或其它原因不可用时，
+            // Operational.IsOperational 为 false：此时停止拉料、禁止复制人取货，并把端口缓存退回储存网络，避免小人继续来拿/卡货。
+            bool operationalAllowed = operational == null || operational.IsOperational;
+            bool manualAllowed = (automatable == null || !automatable.GetAutomationOnly()) && operationalAllowed;
             bool manualChanged = synced && manualAllowed != lastManualAllowed;
             if (force || !synced || manualChanged)
             {
@@ -624,6 +630,15 @@ namespace SNOutputPortSupply
                     Debug.Log("[SNOutputPortSupply] manual pickup " + (manualAllowed ? "ENABLED" : "DISABLED") + " on " + name);
                 }
             }
+            // 每 tick 校正一次：火箭限制组件等外部逻辑可能改动 allowItemRemoval，避免和我们的可用状态不同步
+            if (storage.allowItemRemoval != manualAllowed)
+            {
+                storage.allowItemRemoval = manualAllowed;
+                RefreshStoredItemTags();
+            }
+            if (storage.allowUIItemRemoval != manualAllowed) storage.allowUIItemRemoval = manualAllowed;
+            Storage.FetchCategory wantedCategory = manualAllowed ? Storage.FetchCategory.GeneralStorage : Storage.FetchCategory.Building;
+            if (storage.fetchCategory != wantedCategory) storage.fetchCategory = wantedCategory;
 
             bool active = OutputRequestEnabled && manualAllowed;
             if (allowPull)

@@ -80,3 +80,12 @@
   Functional 标志，火箭限制设置的是 Requirement 标志（`rocketUsageAllowed`），所以取货任务仍然有效。
 - 修复：进入不可用状态的那一刻 `CleanupFilteredStorage()` 撤销取货任务，并把端口缓存已有物品
   `TransferStoredItemsToNetwork` 退回储存网络；恢复可用时重建 `FilteredStorage` 并重新允许送货。
+
+### 人力端口受建筑禁用/火箭使用限制控制（2026-12-31，SNOutputPortSupply v3.9.0）
+
+- 现象：材料输出端口（人力）被禁用（禁用建筑）或被火箭控制台“内部建筑限制”后，仍继续从网络拉取材料，复制人也还能来取货。
+- 原因：`SNManualMaterialPort.Sync` 只看了“向人工输出”开关与“允许人力操作”，没检查 `Operational.IsOperational`
+  （建筑禁用=Functional 标志 building_enabled、火箭限制=Requirement 标志 rocketUsageAllowed，任意为 false 都让 IsOperational=false）。
+- 修复：`operationalAllowed = operational == null || operational.IsOperational` 并入 `manualAllowed`；
+  不可用时 `allowItemRemoval/allowUIItemRemoval=false`、`fetchCategory=Building`（复制人取不了），
+  且 `active=false` 走 `UpdateDemandSupply(false)` 把端口缓存退回储存网络；每 tick 校正一次防止外部逻辑改动不同步。
