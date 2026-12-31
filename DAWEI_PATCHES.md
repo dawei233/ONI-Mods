@@ -89,3 +89,11 @@
 - 修复：`operationalAllowed = operational == null || operational.IsOperational` 并入 `manualAllowed`；
   不可用时 `allowItemRemoval/allowUIItemRemoval=false`、`fetchCategory=Building`（复制人取不了），
   且 `active=false` 走 `UpdateDemandSupply(false)` 把端口缓存退回储存网络；每 tick 校正一次防止外部逻辑改动不同步。
+
+### 冷库服务器永久保鲜（2026-12-31）
+
+- 需求：冰箱服务器（小/中/大型冷库服务器）里的食物永久保鲜不腐烂。
+- 修改：`StorageNetworkColdStorageCooling.StoredItemModifiers` 在 Hide 基础上加入 `Storage.StoredItemModifier.Preserve`
+  （存储时给物品打 GameTags.Preserved，原版 Rottable 进入 Preserved 状态停止腐烂；取出时 Storage.Remove 会自动移除标签恢复腐烂计时）；
+  `OnSpawn` 额外对已有内容物调用 `Storage.MakeItemPreserved(item, true, false)`，旧存档已有食物也立刻生效。
+- 本地 mod_info 版本 1.2.8，DLL md5 21557220…，commit 待推 fork。

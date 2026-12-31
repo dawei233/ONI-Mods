@@ -18,9 +18,11 @@ namespace StorageNetwork.Components
         public const float BaseCoolingHeatKW = 0.375f;
         public const float MaxCoolingHeatKW = 1f;
         public static readonly float EnergySaverHeatKW = 0f;
+        // Hide：隐藏内容物；Preserve：给内容物打 GameTags.Preserved（Rottable 进入 Preserved 状态），冷库服务器内永久保鲜不腐烂。
         public static readonly List<Storage.StoredItemModifier> StoredItemModifiers = new List<Storage.StoredItemModifier>
         {
-            Storage.StoredItemModifier.Hide
+            Storage.StoredItemModifier.Hide,
+            Storage.StoredItemModifier.Preserve
         };
 
         [Serialize]
@@ -71,6 +73,7 @@ namespace StorageNetwork.Components
             coolingRate = NormalizeTemperature(IsLegacyCoolingRate(coolingRate) ? DefaultTargetTemperature : coolingRate);
             Subscribe((int)GameHashes.OnStorageChange, OnStorageChanged);
             storage?.SetDefaultStoredItemModifiers(StoredItemModifiers);
+            PreserveExistingStoredItems();
             ApplyEnergyProfile();
             if (!ApplyToRunningController())
             {
@@ -108,6 +111,24 @@ namespace StorageNetwork.Components
             }
 
             ApplyToStoredItems();
+        }
+
+        /// <summary>旧存档里冷库服务器已有的食物补打 Preserved 标签（Storage.OnSpawn 可能早于默认修饰符设置）。</summary>
+        private void PreserveExistingStoredItems()
+        {
+            if (storage == null || storage.items == null)
+            {
+                return;
+            }
+
+            for (int i = 0; i < storage.items.Count; i++)
+            {
+                GameObject item = storage.items[i];
+                if (item != null)
+                {
+                    Storage.MakeItemPreserved(item, true, false);
+                }
+            }
         }
 
         public void ResetToDefault()
