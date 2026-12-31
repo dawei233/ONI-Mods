@@ -18,11 +18,15 @@ namespace StorageNetwork.Components
         public const float BaseCoolingHeatKW = 0.375f;
         public const float MaxCoolingHeatKW = 1f;
         public static readonly float EnergySaverHeatKW = 0f;
-        // Hide：隐藏内容物；Preserve：给内容物打 GameTags.Preserved（Rottable 进入 Preserved 状态），冷库服务器内永久保鲜不腐烂。
+        // 永久保鲜阈值：目标温度配置到 -20°C 及以下时，给内容物打 GameTags.Preserved（Rottable 进入 Preserved 状态）永久不腐烂；
+        // 目标温度高于该阈值时移除标签，按原版冰箱/冷冻规则正常计算腐烂。
+        public const float PreserveMaxTemperatureC = -20f;
+        public const float PreserveMaxTemperature = PreserveMaxTemperatureC + 273.15f;
+        private const float PreserveTemperatureEpsilon = 0.05f;
+
         public static readonly List<Storage.StoredItemModifier> StoredItemModifiers = new List<Storage.StoredItemModifier>
         {
-            Storage.StoredItemModifier.Hide,
-            Storage.StoredItemModifier.Preserve
+            Storage.StoredItemModifier.Hide
         };
 
         [Serialize]
@@ -63,6 +67,7 @@ namespace StorageNetwork.Components
                 {
                     ApplyToStoredItems();
                 }
+                ApplyPreservationToStoredItems();
             }
         }
 
@@ -73,7 +78,7 @@ namespace StorageNetwork.Components
             coolingRate = NormalizeTemperature(IsLegacyCoolingRate(coolingRate) ? DefaultTargetTemperature : coolingRate);
             Subscribe((int)GameHashes.OnStorageChange, OnStorageChanged);
             storage?.SetDefaultStoredItemModifiers(StoredItemModifiers);
-            PreserveExistingStoredItems();
+            ApplyPreservationToStoredItems();
             ApplyEnergyProfile();
             if (!ApplyToRunningController())
             {
@@ -99,6 +104,7 @@ namespace StorageNetwork.Components
                 if (storage?.items != null && storage.items.Contains(item))
                 {
                     RefreshStoredItem(item);
+                    ApplyPreservationToItem(item);
                 }
                 else
                 {
@@ -111,24 +117,42 @@ namespace StorageNetwork.Components
             }
 
             ApplyToStoredItems();
+            ApplyPreservationToStoredItems();
         }
 
-        /// <summary>旧存档里冷库服务器已有的食物补打 Preserved 标签（Storage.OnSpawn 可能早于默认修饰符设置）。</summary>
-        private void PreserveExistingStoredItems()
+        /// <summary>当前目标温度是否达到永久保鲜阈值（≤ -20°C）。</summary>
+        public bool IsPermanentPreservationActive()
+        {
+            return TargetTemperature <= PreserveMaxTemperature + PreserveTemperatureEpsilon;
+        }
+
+        /// <summary>按当前目标温度统一刷新冷库内所有内容物的 Preserved 标签（含旧存档已有食物、调温后的既有库存）。</summary>
+        private void ApplyPreservationToStoredItems()
         {
             if (storage == null || storage.items == null)
             {
                 return;
             }
 
+            bool preserve = IsPermanentPreservationActive();
             for (int i = 0; i < storage.items.Count; i++)
             {
                 GameObject item = storage.items[i];
                 if (item != null)
                 {
-                    Storage.MakeItemPreserved(item, true, false);
+                    Storage.MakeItemPreserved(item, preserve, false);
                 }
             }
+        }
+
+        private void ApplyPreservationToItem(GameObject item)
+        {
+            if (item == null)
+            {
+                return;
+            }
+
+            Storage.MakeItemPreserved(item, IsPermanentPreservationActive(), false);
         }
 
         public void ResetToDefault()

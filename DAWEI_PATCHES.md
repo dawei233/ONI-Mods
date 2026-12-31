@@ -97,3 +97,9 @@
   （存储时给物品打 GameTags.Preserved，原版 Rottable 进入 Preserved 状态停止腐烂；取出时 Storage.Remove 会自动移除标签恢复腐烂计时）；
   `OnSpawn` 额外对已有内容物调用 `Storage.MakeItemPreserved(item, true, false)`，旧存档已有食物也立刻生效。
 - 本地 mod_info 版本 1.2.8，DLL md5 21557220…，commit 待推 fork。
+
+### 冷库服务器保鲜条件修正：仅目标温度 ≤ -20°C 时永久保鲜（2026-12-31，v1.2.9）
+
+- 按用户要求，永久保鲜不再是无条件：`StorageNetworkColdStorageCooling.IsPermanentPreservationActive()` 判断 `TargetTemperature <= -20°C`（253.15K）。
+- 仅当条件成立时对库存调用 `Storage.MakeItemPreserved(item, true, false)`；调高目标温度、或读档时温度高于阈值会移除 Preserved，恢复原版冷藏/冷冻腐烂规则；`TargetTemperature` setter 与 `OnStorageChanged` 都会即时刷新。
+- DLL md5 以部署输出为准。
