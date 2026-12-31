@@ -137,20 +137,21 @@ namespace StorageNetwork.Components
                     requestWake.Reset();
                     retryTimer = 0f;
                     flushElapsed = 0f;
-                    if (storage != null && storage.items != null && storage.items.Count > 0)
-                    {
-                        StorageNetworkPerformanceCounters.RecordPortRequestAttempt(gameObject.GetInstanceID());
-                        NetworkStorageTransferService.TransferStoredItemsToNetwork(
-                            storage,
-                            null,
-                            null,
-                            null,
-                            true,
-                            true,
-                            transferWorkspace);
-                        UpdateCachedStatusText();
-                    }
                     wasInputEnabled = false;
+                }
+                // 停用期间若还有已经出发的复制人把货送到（或读档时缓存里本来就有），继续把缓存退回网络，避免卡死
+                if (storage != null && storage.items != null && storage.items.Count > 0)
+                {
+                    StorageNetworkPerformanceCounters.RecordPortRequestAttempt(gameObject.GetInstanceID());
+                    NetworkStorageTransferService.TransferStoredItemsToNetwork(
+                        storage,
+                        null,
+                        null,
+                        null,
+                        true,
+                        true,
+                        transferWorkspace);
+                    UpdateCachedStatusText();
                 }
                 return;
             }
