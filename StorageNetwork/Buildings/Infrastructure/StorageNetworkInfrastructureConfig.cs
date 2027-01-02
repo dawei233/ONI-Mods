@@ -558,7 +558,7 @@ namespace StorageNetwork.Buildings
             1,
             3,
             SmallColdStorageServerAnim,
-            300f,
+            3000f,   // 原 300kg，冷库容量 ×10：后期食物存不下
             60f,
             STORAGEFILTERS.FOOD,
             BUILDINGS.CONSTRUCTION_MASS_KG.TIER3,
@@ -621,7 +621,7 @@ namespace StorageNetwork.Buildings
             2,
             2,
             MediumColdStorageServerAnim,
-            600f,
+            6000f,   // 原 600kg，冷库容量 ×10
             120f,
             STORAGEFILTERS.FOOD,
             BUILDINGS.CONSTRUCTION_MASS_KG.TIER4,
@@ -684,7 +684,7 @@ namespace StorageNetwork.Buildings
             2,
             4,
             LargeColdStorageServerAnim,
-            2000f,
+            20000f,   // 原 2000kg，冷库容量 ×10
             240f,
             STORAGEFILTERS.FOOD,
             BUILDINGS.CONSTRUCTION_MASS_KG.TIER5,

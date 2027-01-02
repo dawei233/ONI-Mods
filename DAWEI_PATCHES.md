@@ -103,3 +103,8 @@
 - 按用户要求，永久保鲜不再是无条件：`StorageNetworkColdStorageCooling.IsPermanentPreservationActive()` 判断 `TargetTemperature <= -20°C`（253.15K）。
 - 仅当条件成立时对库存调用 `Storage.MakeItemPreserved(item, true, false)`；调高目标温度、或读档时温度高于阈值会移除 Preserved，恢复原版冷藏/冷冻腐烂规则；`TargetTemperature` setter 与 `OnStorageChanged` 都会即时刷新。
 - DLL md5 以部署输出为准。
+
+### 冷库服务器容量 ×10（2027-01-02，v1.2.10）
+
+- 应需求把小型/中型/大型冷库服务器容量放大 10 倍：300→3000kg、600→6000kg、2000→20000kg（`StorageNetworkInfrastructureConfig.cs` 的 Small/Medium/LargeColdStorage spec）。
+- 容量不随存档序列化，旧存档已有冷库服务器重进游戏后自动按新容量生效。
