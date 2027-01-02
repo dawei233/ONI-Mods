@@ -1,4 +1,5 @@
 using HarmonyLib;
+using StorageNetwork.Components;
 using StorageNetwork.Core;
 using StorageNetwork.ProductionOrders;
 using StorageNetwork.Services;
@@ -23,6 +24,7 @@ namespace StorageNetwork.Patches
                 StorageNetworkFrameProfileTool.InstallIfEnabled(__instance);
                 __instance.gameObject.AddOrGet<StorageNetworkSceneWarmup>().enabled = true;
                 __instance.gameObject.AddOrGet<ProductionOrderBackgroundMaintenance>();
+                __instance.gameObject.AddOrGet<StorageNetworkEntitySweeper>();
             }
         }
 

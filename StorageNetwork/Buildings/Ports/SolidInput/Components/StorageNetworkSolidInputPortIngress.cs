@@ -14,6 +14,32 @@ namespace StorageNetwork.Components
     {
         private const float EmptyRetrySeconds = 2f;
 
+        /// <summary>
+        /// 端口取货任务的禁止标签：除了原有的预留/缓冲标记，还要挡住机器人、复制人和生物，
+        /// 否则飞寻机没电被抱起来后会被送进端口缓存，再也拿不出来。
+        /// </summary>
+        private static readonly Tag[] ForbiddenDeliveryTags = BuildForbiddenDeliveryTags();
+
+        private static Tag[] BuildForbiddenDeliveryTags()
+        {
+            Tag[] reserved =
+            {
+                StorageNetworkTags.SolidOutputPortBufferedItem,
+                StorageNetworkTags.ReservedForConstruction,
+                StorageNetworkTags.ReservedForFarming,
+                StorageNetworkTags.ReservedForFabricator
+            };
+            Tag[] entities = StorageNetworkEntityGuard.ForbiddenTags;
+            Tag[] combined = new Tag[reserved.Length + (entities != null ? entities.Length : 0)];
+            System.Array.Copy(reserved, combined, reserved.Length);
+            if (entities != null && entities.Length > 0)
+            {
+                System.Array.Copy(entities, 0, combined, reserved.Length, entities.Length);
+            }
+
+            return combined;
+        }
+
         [Serialize]
         public bool InputStoreEnabled = true;
 
@@ -68,7 +94,7 @@ namespace StorageNetwork.Components
             simRenderLoadBalance = true;
             filteredStorage = new FilteredStorage(
                 this,
-                new[] { StorageNetworkTags.SolidOutputPortBufferedItem, StorageNetworkTags.ReservedForConstruction, StorageNetworkTags.ReservedForFarming, StorageNetworkTags.ReservedForFabricator },
+                ForbiddenDeliveryTags,
                 null,
                 false,
                 Db.Get().ChoreTypes.StorageFetch);
@@ -379,7 +405,7 @@ namespace StorageNetwork.Components
 
             filteredStorage = new FilteredStorage(
                 this,
-                new[] { StorageNetworkTags.SolidOutputPortBufferedItem, StorageNetworkTags.ReservedForConstruction, StorageNetworkTags.ReservedForFarming, StorageNetworkTags.ReservedForFabricator },
+                ForbiddenDeliveryTags,
                 null,
                 false,
                 Db.Get().ChoreTypes.StorageFetch);

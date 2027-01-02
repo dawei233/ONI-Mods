@@ -40,7 +40,8 @@ namespace StorageNetwork.Services
 
         private static bool IsUsableOutputTarget(Storage target, GameObject item, HashSet<Tag> matchTags, HashSet<Storage> excludedStorages, int sourceWorldId = -1)
         {
-            return StorageSceneRegistry.IsLive(target) &&
+            return !StorageNetworkEntityGuard.IsBlockedEntity(item) &&
+                   StorageSceneRegistry.IsLive(target) &&
                    IsStorageReachableFromWorld(target, sourceWorldId) &&
                    !excludedStorages.Contains(target) &&
                    StorageNetworkStorageRules.IsServerStorage(target) &&
@@ -54,7 +55,8 @@ namespace StorageNetwork.Services
 
         private static bool IsUsableOutputTarget(Storage target, GameObject item, StorageItemUtility.StorageMatchTags matchTags, HashSet<Storage> excludedStorages, int sourceWorldId = -1)
         {
-            return StorageSceneRegistry.IsLive(target) &&
+            return !StorageNetworkEntityGuard.IsBlockedEntity(item) &&
+                   StorageSceneRegistry.IsLive(target) &&
                    IsStorageReachableFromWorld(target, sourceWorldId) &&
                    !excludedStorages.Contains(target) &&
                    StorageNetworkStorageRules.IsServerStorage(target) &&
@@ -92,7 +94,8 @@ namespace StorageNetwork.Services
             int sourceWorldId,
             float remainingCapacity)
         {
-            return StorageSceneRegistry.IsLive(target) &&
+            return !StorageNetworkEntityGuard.IsBlockedEntity(item) &&
+                   StorageSceneRegistry.IsLive(target) &&
                    IsStorageReachableFromWorld(target, sourceWorldId) &&
                    (excludedStorages == null || !excludedStorages.Contains(target)) &&
                    StorageNetworkStorageRules.IsServerStorage(target) &&
@@ -112,7 +115,8 @@ namespace StorageNetwork.Services
             int sourceWorldId,
             float remainingCapacity)
         {
-            return StorageSceneRegistry.IsLive(target) &&
+            return !StorageNetworkEntityGuard.IsBlockedEntity(item) &&
+                   StorageSceneRegistry.IsLive(target) &&
                    IsStorageReachableFromWorld(target, sourceWorldId) &&
                    (excludedStorages == null || !excludedStorages.Contains(target)) &&
                    StorageNetworkStorageRules.IsServerStorage(target) &&
@@ -324,6 +328,7 @@ namespace StorageNetwork.Services
         internal static bool CanManuallyStoreItem(Storage target, GameObject item)
         {
             return target != null && item != null &&
+                   !StorageNetworkEntityGuard.IsBlockedEntity(item) &&
                    IsStorageAccepting(target, StorageItemUtility.GetStorageMatchTagsNonAlloc(item));
         }
 

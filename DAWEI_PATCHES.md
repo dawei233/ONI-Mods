@@ -133,3 +133,34 @@
 - 根因：隐藏物品补全时对同一物品分别按 `PrefabTag`、`KPrefabID.Tags`、`Element.tag`、`materialCategory` 调用 AddTaggedAmount，
   而 Hydrogen 的 PrefabTag 与 Element.tag 同名、KPrefabID.Tags 也含同名标签，导致同一个 Tag 键被累加 2 次。
 - 修复：每件隐藏物品先用 HashSet<Tag> 合并全部标签去重，再每个标签只加一次数量。
+
+### 飞寻机等活体实体被存进服务器/端口缓存后拿不出来（2027-01-02，v1.2.11）
+
+- 现象：飞寻机（FetchDrone / FixWing 的 PersonalFixWing 等 8 个机型）没电后带 `NoElectroBank` 标签，
+  复制人可以把它抱起来，结果被搬进了固体服务器或材料入网端口缓存；而服务器/端口的筛选界面里
+  **根本没有飞寻机条目**（它不属于任何 `storageFilters` 分类），进去之后既选不中也取不出来，
+  只能靠管理界面的「手动丢弃」救回来。
+- 原因：StorageNetwork 对服务器存储会绕过用户的 `TreeFilterable` 筛选（`StorageNetworkFilterBypass`），
+  只按 `storage.storageFilters` + `StorageNetworkCategoryMatcher` 判定；飞寻机的元素是 `SimHashes.Creature`，
+  又是 Pickupable + Movable，于是存在被搬运/转运进网络容器的路径。同时
+  `StorageNetworkSolidServerManualOperation` 的 `FilteredStorage` forbiddenTags 为 null、
+  材料入网端口的 forbiddenTags 也不含机器人标签，复制人送货任务不会排除它们。
+- 修复：新增 `StorageNetworkEntityGuard`，统一识别活体实体
+  （`GameTags.Robot` / `DupeBrain` / `CreatureBrain` / `Creature` / `BaseMinion` / `BagableCreature` /
+  `SwimmingCreature` 标签，或带 `MinionIdentity` 组件），并在所有入库入口拦截：
+  - `StorageTargetSelector` 的 4 个 `IsUsableOutputTarget*` 与 `CanManuallyStoreItem`（面板拖放）直接拒绝；
+  - `StorageNetworkFilterChangeTransferService.IsAcceptingServer` 拒绝把实体转移到别的服务器；
+  - 固体服务器与材料入网端口的 `FilteredStorage` forbiddenTags 加上实体标签，复制人/机械臂不再送货；
+  - `Storage.Store` 后置补丁兜底：实体一旦被存进任何储存网络容器（服务器、端口缓存、已接入的普通储存），
+    立刻 `Drop` 回世界。**不在 Store 上直接拒绝**，因为 `Storage.Transfer` 会先从源移除再 `Store`，拒绝会丢物品；
+  - 新增 `StorageNetworkEntitySweeper`（ISim4000ms，随 Game 启动）定期清理读档残留的实体。
+- 蛋不受影响：`EggConfig` 只加 `GameTags.Egg` / `IncubatableEgg` / `PedestalDisplayable`，不带上述任何标签。
+- 涉及文件：
+  - `StorageNetwork/Services/Filters/StorageNetworkEntityGuard.cs`（新增）
+  - `StorageNetwork/Services/Filters/StorageTargetSelector.Filters.cs`
+  - `StorageNetwork/Services/Transfer/StorageNetworkFilterChangeTransferService.cs`
+  - `StorageNetwork/Buildings/Infrastructure/Components/StorageNetworkSolidServerManualOperation.cs`
+  - `StorageNetwork/Buildings/Ports/SolidInput/Components/StorageNetworkSolidInputPortIngress.cs`
+  - `StorageNetwork/Patches/Game/StorageNetworkEntityGuardPatch.cs`（新增）
+  - `StorageNetwork/Components/StorageNetworkEntitySweeper.cs`（新增）
+  - `StorageNetwork/Patches/Game/LifecyclePatch.cs`、`StorageNetwork/Core/StorageNetworkLifecycle.cs`

@@ -1,4 +1,5 @@
 using KSerialization;
+using StorageNetwork.Services;
 
 namespace StorageNetwork.Components
 {
@@ -82,7 +83,7 @@ namespace StorageNetwork.Components
 
             filteredStorage = new FilteredStorage(
                 this,
-                null,
+                StorageNetworkEntityGuard.ForbiddenTags,
                 null,
                 false,
                 Db.Get().ChoreTypes.StorageFetch);

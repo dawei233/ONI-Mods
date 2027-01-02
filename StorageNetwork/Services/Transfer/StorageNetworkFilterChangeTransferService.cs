@@ -107,7 +107,8 @@ namespace StorageNetwork.Services
                 StorageNetworkRuntimeCatalog.TryGet(target, out StorageRuntimeDescriptor descriptor)
                     ? descriptor.TreeFilterable
                     : null;
-            return StorageSceneRegistry.IsLive(target) &&
+            return !StorageNetworkEntityGuard.IsBlockedEntity(item) &&
+                   StorageSceneRegistry.IsLive(target) &&
                    target != source &&
                    StorageNetworkStorageRules.IsNetworkStorageTarget(target, source) &&
                    IsStorageReachableFromWorld(target, sourceWorldId) &&

@@ -36,6 +36,7 @@ namespace StorageNetwork.Core
             StorageNetworkEngravingDisk.ResetRuntimeState();
             StorageNetworkFluidStorageCompactor.ResetRuntimeState();
             StorageTargetSelector.ResetRuntimeState();
+            StorageNetworkEntityGuard.ResetRuntimeState();
             StorageNetworkPerformanceCounters.ResetRuntimeState();
             StorageNetworkFrameProfileTool.ResetRuntimeState();
             StorageNetworkRecipeHeatProfile.ResetRuntimeState();
