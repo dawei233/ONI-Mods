@@ -108,3 +108,12 @@
 
 - 应需求把小型/中型/大型冷库服务器容量放大 10 倍：300→3000kg、600→6000kg、2000→20000kg（`StorageNetworkInfrastructureConfig.cs` 的 Small/Medium/LargeColdStorage spec）。
 - 容量不随存档序列化，旧存档已有冷库服务器重进游戏后自动按新容量生效。
+
+### 资源面板液体/气体数量双倍计数修复（2027-01-02，SNRocketBridge v1.2.1）
+
+- 现象：资源面板显示氢气 384.1 吨，气体服务器里实际只有 192 吨（约 2 倍）。
+- 原因：`WorldInventory.GetAmount(tag, includeRelatedWorlds=false)` 内部先调用 `GetTotalAmount`，
+  我们对 `GetTotalAmount` 和 `GetAmount` 同时打了“补加服务器液体/气体质量”的后置补丁，
+  `GetAmount` 路径把服务器流体加了两次；另外跨世界前缀在 `pickupables` 空时回退 `GetTotalAmount` 也会叠加。
+- 修复：移除 `WorldInventory.GetAmount` 后置补丁（只保留 `GetTotalAmount` 补丁）；`GetAmountFromRelatedWorlds` 前缀
+  改为每世界统计非 StoredPrivate 可拾取物后再调用 `GetNetworkFluidAmount(worldInventory, tag, false)` 补一次服务器流体。

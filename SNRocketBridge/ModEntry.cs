@@ -151,15 +151,6 @@ namespace SNRocketBridge
                 }
                 catch (Exception ex) { Debug.LogWarning("[SNRocketBridge] WorldInventory.GetTotalAmount patch failed: " + ex.Message); }
             }
-            if (worldInvAmount != null)
-            {
-                try
-                {
-                    harmony.Patch(worldInvAmount, postfix: new HarmonyMethod(typeof(ModEntry).GetMethod(nameof(WorldInventoryGetAmountPostfix), BindingFlags.Static | BindingFlags.NonPublic)));
-                    resourcePatched++;
-                }
-                catch (Exception ex) { Debug.LogWarning("[SNRocketBridge] WorldInventory.GetAmount patch failed: " + ex.Message); }
-            }
 
             // v1.2.0：建筑配置预设（“默认蓝图”）——保存已配置建筑的设置，新建成同类型建筑时自动套用；
             // 并在带复制设置按钮的建筑右键菜单里提供“保存/套用/清除默认蓝图”。
@@ -188,7 +179,7 @@ namespace SNRocketBridge
             catch (Exception ex) { Debug.LogWarning("[SNRocketBridge] preset patch install failed: " + ex); }
 
             installed = true;
-            Debug.Log("[SNRocketBridge] installed (v1.2.0 building config presets): rocket interior worlds linked to main world's storage network; global inventory amount queries + main-core fallback; power ports on coreless worlds share main world's power network; WorldInventory resource amounts include liquids/gases stored in storage-network servers; per-building-type default config presets auto-applied to new buildings. powerWorldRemapPatched=" + powerPatched + " methods, worldGraphPatched=" + worldGraphPatched + " methods, resourcePatched=" + resourcePatched + " methods, presetPatched=" + presetPatched + " methods.");
+            Debug.Log("[SNRocketBridge] installed (v1.2.1 building config presets): rocket interior worlds linked to main world's storage network; global inventory amount queries + main-core fallback; power ports on coreless worlds share main world's power network; WorldInventory resource amounts include liquids/gases stored in storage-network servers; per-building-type default config presets auto-applied to new buildings. powerWorldRemapPatched=" + powerPatched + " methods, worldGraphPatched=" + worldGraphPatched + " methods, resourcePatched=" + resourcePatched + " methods, presetPatched=" + presetPatched + " methods.");
         }
 
         // 新建建筑：套用该类型默认预设（延迟到下一帧，等所有组件 OnSpawn 完成后再触发 CopySettings）
@@ -394,12 +385,6 @@ namespace SNRocketBridge
             if (extra > 0f) __result += extra;
         }
 
-        private static void WorldInventoryGetAmountPostfix(WorldInventory __instance, Tag tag, bool includeRelatedWorlds, ref float __result)
-        {
-            float extra = GetNetworkFluidAmount(__instance, tag, includeRelatedWorlds);
-            if (extra > 0f) __result += extra;
-        }
-
         // 全网络库存查询：ClusterUtil.GetAmountFromRelatedWorlds 统一返回“所有世界库存合计 - 所有世界待满足需求”。
         // 优先级 Priority.High，先于 StorageNetwork 自己的同名前缀执行（它只统计落地火箭关联的局部世界）。
         private static bool GetAmountFromRelatedWorldsPrefix(WorldInventory worldInventory, Tag element, ref float __result)
@@ -428,7 +413,8 @@ namespace SNRocketBridge
                             worldRaw += p.TotalAmount;
                         }
                     }
-                    if (worldRaw <= 0f) worldRaw = wc.worldInventory.GetTotalAmount(element, false);
+                    // 液体/气体服务器里的物品带 StoredPrivate，原版可拾取统计会跳过，这里补上该世界网络服务器里的液体/气体质量（只加一次）
+                    worldRaw += GetNetworkFluidAmount(wc.worldInventory, element, false);
                     raw += worldRaw;
                     if (wc.materialNeeds != null)
                     {
