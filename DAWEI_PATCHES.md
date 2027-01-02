@@ -126,3 +126,10 @@
 - 改为通用逻辑：扫描 StorageNetwork 场景注册的全部 Storage + 人力端口 PortStorages，
   只对带 `GameTags.StoredPrivate` 的物品按 `Pickupable.TotalAmount` 汇总到 `PrefabTag`、`KPrefabID.Tags` 全部标签、
   `Element.tag`、`Element.materialCategory` 键下；GetTotalAmount 补丁按 tag 直接查该表。非隐藏物品不重复加。
+
+### 资源面板液体/气体翻倍根因修正：标签去重（2027-01-02，SNRocketBridge v1.2.3）
+
+- 现象：v1.2.2 后氢气 387 吨 ≈ 2×193.67 吨（存档实际值 193.67 吨，其中气体服务器 192.57 吨）。
+- 根因：隐藏物品补全时对同一物品分别按 `PrefabTag`、`KPrefabID.Tags`、`Element.tag`、`materialCategory` 调用 AddTaggedAmount，
+  而 Hydrogen 的 PrefabTag 与 Element.tag 同名、KPrefabID.Tags 也含同名标签，导致同一个 Tag 键被累加 2 次。
+- 修复：每件隐藏物品先用 HashSet<Tag> 合并全部标签去重，再每个标签只加一次数量。

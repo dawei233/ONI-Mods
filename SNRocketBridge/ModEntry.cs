@@ -179,7 +179,7 @@ namespace SNRocketBridge
             catch (Exception ex) { Debug.LogWarning("[SNRocketBridge] preset patch install failed: " + ex); }
 
             installed = true;
-            Debug.Log("[SNRocketBridge] installed (v1.2.2 building config presets): rocket interior worlds linked to main world's storage network; global inventory amount queries + main-core fallback; power ports on coreless worlds share main world's power network; WorldInventory resource amounts include liquids/gases stored in storage-network servers; per-building-type default config presets auto-applied to new buildings. powerWorldRemapPatched=" + powerPatched + " methods, worldGraphPatched=" + worldGraphPatched + " methods, resourcePatched=" + resourcePatched + " methods, presetPatched=" + presetPatched + " methods.");
+            Debug.Log("[SNRocketBridge] installed (v1.2.3 building config presets): rocket interior worlds linked to main world's storage network; global inventory amount queries + main-core fallback; power ports on coreless worlds share main world's power network; WorldInventory resource amounts include liquids/gases stored in storage-network servers; per-building-type default config presets auto-applied to new buildings. powerWorldRemapPatched=" + powerPatched + " methods, worldGraphPatched=" + worldGraphPatched + " methods, resourcePatched=" + resourcePatched + " methods, presetPatched=" + presetPatched + " methods.");
         }
 
         // 新建建筑：套用该类型默认预设（延迟到下一帧，等所有组件 OnSpawn 完成后再触发 CopySettings）
@@ -245,6 +245,7 @@ namespace SNRocketBridge
         private static bool snResourceApiResolved;
         private static bool manualPortStoragesResolved;
         private static FieldInfo manualPortStoragesField;
+        private static readonly HashSet<Tag> hiddenItemTagsBuffer = new HashSet<Tag>();
 
         private static void ResolveNetworkResourceApi()
         {
@@ -350,18 +351,25 @@ namespace SNRocketBridge
                     float amount = pickupable != null ? pickupable.TotalAmount : (pe != null ? pe.Mass : 0f);
                     if (amount <= 0.001f) continue;
 
-                    AddTaggedAmount(agg, prefabId.PrefabTag, amount);
+                    // 同一物品的 PrefabTag / KPrefabID.Tags / Element.tag 往往互相重叠（如 Hydrogen 三者同名），
+                    // 必须先去重，否则同一个标签会被累加两三次，资源面板就会翻倍。
+                    hiddenItemTagsBuffer.Clear();
+                    hiddenItemTagsBuffer.Add(prefabId.PrefabTag);
                     if (prefabId.Tags != null)
                     {
                         foreach (Tag tag in prefabId.Tags)
                         {
-                            AddTaggedAmount(agg, tag, amount);
+                            hiddenItemTagsBuffer.Add(tag);
                         }
                     }
                     if (pe != null && pe.Element != null)
                     {
-                        AddTaggedAmount(agg, pe.Element.tag, amount);
-                        AddTaggedAmount(agg, pe.Element.materialCategory, amount);
+                        hiddenItemTagsBuffer.Add(pe.Element.tag);
+                        hiddenItemTagsBuffer.Add(pe.Element.materialCategory);
+                    }
+                    foreach (Tag tag in hiddenItemTagsBuffer)
+                    {
+                        AddTaggedAmount(agg, tag, amount);
                     }
                 }
             }
