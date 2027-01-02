@@ -117,3 +117,12 @@
   `GetAmount` 路径把服务器流体加了两次；另外跨世界前缀在 `pickupables` 空时回退 `GetTotalAmount` 也会叠加。
 - 修复：移除 `WorldInventory.GetAmount` 后置补丁（只保留 `GetTotalAmount` 补丁）；`GetAmountFromRelatedWorlds` 前缀
   改为每世界统计非 StoredPrivate 可拾取物后再调用 `GetNetworkFluidAmount(worldInventory, tag, false)` 补一次服务器流体。
+
+### 资源面板隐藏库存补全覆盖所有物品种类（2027-01-02，SNRocketBridge v1.2.2）
+
+- 进一步核对液体/气体/固体/食物：液体气体服务器内容物走隐藏补全；固体/冷库服务器默认 allowItemRemoval=true 由原版 WorldInventory 原生统计；
+  但端口缓存（固体/液体/气体/粒子入出网端口 allowItemRemoval=false）、被禁用或仅自动化的材料输出端口（人力）、
+  以及关闭“允许人力操作”的固体服务器，其中的物品会带 StoredPrivate 被原版跳过而漏统计。
+- 改为通用逻辑：扫描 StorageNetwork 场景注册的全部 Storage + 人力端口 PortStorages，
+  只对带 `GameTags.StoredPrivate` 的物品按 `Pickupable.TotalAmount` 汇总到 `PrefabTag`、`KPrefabID.Tags` 全部标签、
+  `Element.tag`、`Element.materialCategory` 键下；GetTotalAmount 补丁按 tag 直接查该表。非隐藏物品不重复加。

@@ -179,7 +179,7 @@ namespace SNRocketBridge
             catch (Exception ex) { Debug.LogWarning("[SNRocketBridge] preset patch install failed: " + ex); }
 
             installed = true;
-            Debug.Log("[SNRocketBridge] installed (v1.2.1 building config presets): rocket interior worlds linked to main world's storage network; global inventory amount queries + main-core fallback; power ports on coreless worlds share main world's power network; WorldInventory resource amounts include liquids/gases stored in storage-network servers; per-building-type default config presets auto-applied to new buildings. powerWorldRemapPatched=" + powerPatched + " methods, worldGraphPatched=" + worldGraphPatched + " methods, resourcePatched=" + resourcePatched + " methods, presetPatched=" + presetPatched + " methods.");
+            Debug.Log("[SNRocketBridge] installed (v1.2.2 building config presets): rocket interior worlds linked to main world's storage network; global inventory amount queries + main-core fallback; power ports on coreless worlds share main world's power network; WorldInventory resource amounts include liquids/gases stored in storage-network servers; per-building-type default config presets auto-applied to new buildings. powerWorldRemapPatched=" + powerPatched + " methods, worldGraphPatched=" + worldGraphPatched + " methods, resourcePatched=" + resourcePatched + " methods, presetPatched=" + presetPatched + " methods.");
         }
 
         // 新建建筑：套用该类型默认预设（延迟到下一帧，等所有组件 OnSpawn 完成后再触发 CopySettings）
@@ -233,8 +233,8 @@ namespace SNRocketBridge
 
         private sealed class NetworkFluidAggregate
         {
-            public readonly Dictionary<Tag, float> ByElementTag = new Dictionary<Tag, float>();
-            public readonly Dictionary<Tag, float> ByCategoryTag = new Dictionary<Tag, float>();
+            // 按物品标签汇总“被原版 WorldInventory 漏掉的隐藏物品”数量（元素标签/材料分类/prefab标签等都入表）
+            public readonly Dictionary<Tag, float> ByTag = new Dictionary<Tag, float>();
         }
 
         private const float NetworkFluidCacheSeconds = 0.5f;
@@ -243,6 +243,8 @@ namespace SNRocketBridge
         private static MethodInfo snGetStoragesMethod;
         private static MethodInfo snIsServerStorageMethod;
         private static bool snResourceApiResolved;
+        private static bool manualPortStoragesResolved;
+        private static FieldInfo manualPortStoragesField;
 
         private static void ResolveNetworkResourceApi()
         {
@@ -292,41 +294,14 @@ namespace SNRocketBridge
                 if (snGetStoragesMethod != null)
                 {
                     object raw = snGetStoragesMethod.Invoke(null, null);
-                    System.Collections.IEnumerable storages = raw as System.Collections.IEnumerable;
-                    if (storages != null)
-                    {
-                        foreach (object obj in storages)
-                        {
-                            Storage storage = obj as Storage;
-                            if (storage == null || storage.items == null) continue;
-                            // 只处理“不可手动取出”的服务器（固体/冷库服务器 allowItemRemoval=true，
-                            // 它们里面的固体/食物已被 WorldInventory 原生计入，不能重复加）。
-                            if (storage.allowItemRemoval) continue;
-                            if (!IsStorageNetworkServer(storage)) continue;
-                            if (scopeKey != -1)
-                            {
-                                int sw = storage.gameObject != null ? storage.gameObject.GetMyWorldId() : -1;
-                                if (sw != scopeKey) continue;
-                            }
-                            for (int i = 0; i < storage.items.Count; i++)
-                            {
-                                GameObject item = storage.items[i];
-                                if (item == null) continue;
-                                PrimaryElement pe = item.GetComponent<PrimaryElement>();
-                                if (pe == null) continue;
-                                Element element = pe.Element;
-                                if (element == null || (!element.IsLiquid && !element.IsGas)) continue;
-                                float mass = pe.Mass;
-                                if (mass <= 0.001f) continue;
-                                AddFluidMass(agg, element, mass);
-                            }
-                        }
-                    }
+                    AddHiddenStoredItems(agg, raw as System.Collections.IEnumerable, scopeKey);
                 }
+                // 附带统计「材料输出端口（人力）」（SNOutputPortSupply）里因禁用/自动化而变成隐藏状态的缓存物品
+                AddHiddenStoredItems(agg, GetManualPortStorages(), scopeKey);
             }
             catch (Exception e)
             {
-                Debug.LogWarning("[SNRocketBridge] network fluid aggregate failed: " + e.Message);
+                Debug.LogWarning("[SNRocketBridge] network hidden-inventory aggregate failed: " + e.Message);
             }
 
             networkFluidCache[scopeKey] = agg;
@@ -334,24 +309,73 @@ namespace SNRocketBridge
             return agg;
         }
 
-        private static void AddFluidMass(NetworkFluidAggregate agg, Element element, float mass)
+        private static System.Collections.IEnumerable GetManualPortStorages()
         {
-            float cur;
-            Tag elementTag = element.tag;
-            if (elementTag != Tag.Invalid)
+            if (!manualPortStoragesResolved)
             {
-                agg.ByElementTag.TryGetValue(elementTag, out cur);
-                agg.ByElementTag[elementTag] = cur + mass;
+                manualPortStoragesResolved = true;
+                Type portType = AccessTools.TypeByName("SNOutputPortSupply.SNManualMaterialPort");
+                if (portType != null)
+                {
+                    manualPortStoragesField = portType.GetField("PortStorages", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
+                }
             }
-            Tag categoryTag = element.materialCategory;
-            if (categoryTag != Tag.Invalid)
+            return manualPortStoragesField != null ? manualPortStoragesField.GetValue(null) as System.Collections.IEnumerable : null;
+        }
+
+        // 原版 WorldInventory 的 accessibleAmounts 会跳过带 GameTags.StoredPrivate 的物品（allowItemRemoval=false 的
+        // 服务器/端口缓存/禁用的人力端口等）。这里把这些被漏掉的物品按全部 KPrefabID 标签汇总补回去，
+        // 液体、气体、固体、食物等所有类别统一处理；非隐藏物品原版已经计入，不会重复加。
+        private static void AddHiddenStoredItems(NetworkFluidAggregate agg, System.Collections.IEnumerable storages, int scopeKey)
+        {
+            if (storages == null) return;
+            foreach (object obj in storages)
             {
-                agg.ByCategoryTag.TryGetValue(categoryTag, out cur);
-                agg.ByCategoryTag[categoryTag] = cur + mass;
+                Storage storage = obj as Storage;
+                if (storage == null || storage.items == null) continue;
+                if (scopeKey != -1)
+                {
+                    int storageWorld = storage.gameObject != null ? storage.gameObject.GetMyWorldId() : -1;
+                    if (storageWorld != scopeKey) continue;
+                }
+
+                for (int i = 0; i < storage.items.Count; i++)
+                {
+                    GameObject item = storage.items[i];
+                    if (item == null) continue;
+                    KPrefabID prefabId = item.GetComponent<KPrefabID>();
+                    if (prefabId == null || !prefabId.HasTag(GameTags.StoredPrivate)) continue;
+                    Pickupable pickupable = item.GetComponent<Pickupable>();
+                    PrimaryElement pe = item.GetComponent<PrimaryElement>();
+                    float amount = pickupable != null ? pickupable.TotalAmount : (pe != null ? pe.Mass : 0f);
+                    if (amount <= 0.001f) continue;
+
+                    AddTaggedAmount(agg, prefabId.PrefabTag, amount);
+                    if (prefabId.Tags != null)
+                    {
+                        foreach (Tag tag in prefabId.Tags)
+                        {
+                            AddTaggedAmount(agg, tag, amount);
+                        }
+                    }
+                    if (pe != null && pe.Element != null)
+                    {
+                        AddTaggedAmount(agg, pe.Element.tag, amount);
+                        AddTaggedAmount(agg, pe.Element.materialCategory, amount);
+                    }
+                }
             }
         }
 
-        // 查询 tag 对应的、服务器内被 WorldInventory 漏掉的液体/气体质量。
+        private static void AddTaggedAmount(NetworkFluidAggregate agg, Tag tag, float amount)
+        {
+            if (tag == Tag.Invalid) return;
+            float cur;
+            agg.ByTag.TryGetValue(tag, out cur);
+            agg.ByTag[tag] = cur + amount;
+        }
+
+        // 查询 tag 对应的、被原版 WorldInventory 漏掉的储存网络隐藏物品数量。
         private static float GetNetworkFluidAmount(WorldInventory inventory, Tag tag, bool includeRelatedWorlds)
         {
             if (inventory == null || tag == Tag.Invalid) return 0f;
@@ -361,17 +385,8 @@ namespace SNRocketBridge
                 if (wc == null || wc.id < 0) return 0f;
                 int scopeKey = includeRelatedWorlds ? -1 : wc.id;
                 NetworkFluidAggregate agg = GetNetworkFluidAggregate(scopeKey);
-                if (agg.ByElementTag.Count == 0 && agg.ByCategoryTag.Count == 0) return 0f;
-
-                Element element = ElementLoader.GetElement(tag);
-                if (element != null)
-                {
-                    if (!element.IsLiquid && !element.IsGas) return 0f;
-                    float v;
-                    return agg.ByElementTag.TryGetValue(tag, out v) ? v : 0f;
-                }
-                float cat;
-                return agg.ByCategoryTag.TryGetValue(tag, out cat) ? cat : 0f;
+                float value;
+                return agg.ByTag.TryGetValue(tag, out value) ? value : 0f;
             }
             catch
             {
